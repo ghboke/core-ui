@@ -2461,40 +2461,10 @@ std::string PageState::ComputeIterationKey(JsLoopRuntime& rt, JSValue item,
 // We dispose the old effects (clears them from depMap_) and re-WatchEffect
 // using the SAME stored fn JSValues + (target, property) — no recompile,
 // no widget rebuild.
-void PageState::RewireIterationBindings(JsLoopRuntime& rt, JsLoopIteration& iter) {
-    JSContext* ctx = jsRt_->ctx();
-    bool hasIdx   = !rt.spec->indexVar.empty();
-    JsLoopIteration* iterRaw = &iter;
-    JsLoopRuntime*   rtPtr   = &rt;
-
-    for (auto& b : iter.bindings) {
-        if (b.effectId) jsRt_->DisposeEffect(b.effectId);
-        b.effectId = 0;
-
-        Widget*     target = b.target;
-        std::string prop   = b.property;
-        JSValue     fn     = b.fn;
-
-        b.effectId = jsRt_->WatchEffect(
-            [this, ctx, fn, target, prop, iterRaw, hasIdx, rtPtr]() {
-                JSValue args[4];
-                int argc = 0;
-                if (rtPtr->outerIter) {
-                    args[argc++] = rtPtr->outerIter->itemValue;
-                    if (rtPtr->outerHasIdx) args[argc++] = rtPtr->outerIter->idxValue;
-                }
-                args[argc++] = iterRaw->itemValue;
-                if (hasIdx) args[argc++] = iterRaw->idxValue;
-                JSValue r = JS_Call(ctx, fn, jsState_, argc, args);
-                if (JS_IsException(r)) {
-                    JSValue exc = JS_GetException(ctx); JS_FreeValue(ctx, exc);
-                    JS_FreeValue(ctx, r); return;
-                }
-                ui::expr::Value ev = ui::uix::JSValueToExprValue(ctx, r);
-                ApplyBindingToWidget(target, prop, ev);
-                JS_FreeValue(ctx, r);
-            });
-    }
+void PageState::RewireIterationBindings(JsLoopRuntime&, JsLoopIteration& iter) {
+    // A keyed slot keeps its widget and iterator. The original closure
+    // reads the new item/idx from that same iterator; only its reads expire.
+    for (auto& b : iter.bindings) jsRt_->RefreshEffect(b.effectId);
 
     // build 287: v-if 也得跟着重接。bindings 走的是 ApplyBindingToWidget, 属性
     // 变了就能看出来; v-if 决定的是 widget 在不在, 依赖集失效的后果是整个分支
@@ -2591,6 +2561,16 @@ void PageState::RebuildJsLoop(JsLoopRuntime& rt) {
             // (item, idx) JSValues + re-collect dep set for bindings.
             auto iter = std::move(found->second);
             oldByKey.erase(found);
+            // Host rows have value semantics. The same object at the same
+            // slot keeps its scope, handlers and reactive dependencies.
+            if (!rt.outerIter && JS_IsObject(itemVal) &&
+                JS_IsStrictEqual(ctx, iter->itemValue, itemVal) &&
+                JS_IsStrictEqual(ctx, iter->idxValue, idxVal)) {
+                JS_FreeValue(ctx, itemVal);
+                JS_FreeValue(ctx, idxVal);
+                newIters.push_back(std::move(iter));
+                continue;
+            }
             JS_FreeValue(ctx, iter->itemValue);
             JS_FreeValue(ctx, iter->idxValue);
             iter->itemValue = itemVal;     // takes ownership

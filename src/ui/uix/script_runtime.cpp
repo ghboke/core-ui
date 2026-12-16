@@ -93,6 +93,9 @@ ScriptRuntime::~ScriptRuntime() {
     // Order matters: drop effect closures (which may hold JSValues via
     // user-side captures) before tearing down the runtime.
     effects_.clear();
+    for (auto& item : loopFunctions_) JS_FreeValue(ctx_, item.second);
+    loopFunctions_.clear();
+    reads_.clear();
     depMap_.clear();
 
     // Free computeds' refs while ctx_ is still alive.
@@ -245,6 +248,23 @@ JSValue ScriptRuntime::CompileHandlerClosure(const std::string& jsExpr,
     return v;
 }
 
+JSValue ScriptRuntime::LoopFunction(const std::string& src, const std::string& filename) {
+    auto found = loopFunctions_.find(src);
+    if (found != loopFunctions_.end()) {
+        lastError_.clear();
+        return JS_DupValue(ctx_, found->second);
+    }
+    JSValue fn = JS_Eval(ctx_, src.c_str(), src.size(), filename.c_str(), JS_EVAL_TYPE_GLOBAL);
+    if (JS_IsException(fn)) {
+        CaptureException(ctx_, lastError_);
+    } else {
+        lastError_.clear();
+        if (loopFunctions_.size() < 512 && src.size() <= 2048)
+            loopFunctions_.emplace(src, JS_DupValue(ctx_, fn));
+    }
+    return fn;
+}
+
 JSValue ScriptRuntime::CompileLoopBindingClosure(const std::string& jsExpr,
                                                   const std::string& loopVar,
                                                   const std::string& indexVar,
@@ -259,14 +279,7 @@ JSValue ScriptRuntime::CompileLoopBindingClosure(const std::string& jsExpr,
     src += "){return (";
     src += jsExpr;
     src += ");})";
-    JSValue v = JS_Eval(ctx_, src.c_str(), src.size(),
-                        filename.c_str(), JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(v)) {
-        CaptureException(ctx_, lastError_);
-    } else {
-        lastError_.clear();
-    }
-    return v;
+    return LoopFunction(src, filename);
 }
 
 JSValue ScriptRuntime::CompileLoopHandlerClosure(const std::string& jsExpr,
@@ -284,14 +297,7 @@ JSValue ScriptRuntime::CompileLoopHandlerClosure(const std::string& jsExpr,
     src += "){var __r=(";
     src += jsExpr;
     src += ");if(typeof __r==='function')__r.call(this,$event);})";
-    JSValue v = JS_Eval(ctx_, src.c_str(), src.size(),
-                        filename.c_str(), JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(v)) {
-        CaptureException(ctx_, lastError_);
-    } else {
-        lastError_.clear();
-    }
-    return v;
+    return LoopFunction(src, filename);
 }
 
 JSValue ScriptRuntime::CompileLoopBindingClosure(const std::string& jsExpr,
@@ -310,11 +316,7 @@ JSValue ScriptRuntime::CompileLoopBindingClosure(const std::string& jsExpr,
     src += "){return (";
     src += jsExpr;
     src += ");})";
-    JSValue v = JS_Eval(ctx_, src.c_str(), src.size(),
-                        filename.c_str(), JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(v)) CaptureException(ctx_, lastError_);
-    else lastError_.clear();
-    return v;
+    return LoopFunction(src, filename);
 }
 
 JSValue ScriptRuntime::CompileLoopHandlerClosure(const std::string& jsExpr,
@@ -336,11 +338,7 @@ JSValue ScriptRuntime::CompileLoopHandlerClosure(const std::string& jsExpr,
     src += "){var __r=(";
     src += jsExpr;
     src += ");if(typeof __r==='function')__r.call(this,$event);})";
-    JSValue v = JS_Eval(ctx_, src.c_str(), src.size(),
-                        filename.c_str(), JS_EVAL_TYPE_GLOBAL);
-    if (JS_IsException(v)) CaptureException(ctx_, lastError_);
-    else lastError_.clear();
-    return v;
+    return LoopFunction(src, filename);
 }
 
 JSValue ScriptRuntime::MakeReactive(JSValueConst target) {
@@ -380,19 +378,38 @@ uint64_t ScriptRuntime::WatchEffect(Effect fn) {
     return id;
 }
 
-void ScriptRuntime::DisposeEffect(uint64_t id) {
-    effects_.erase(id);
-    // Strip from every dep set (linear in dep count; fine for v0).
-    for (auto it = depMap_.begin(); it != depMap_.end(); ) {
+void ScriptRuntime::ClearReads(uint64_t id) {
+    auto found = reads_.find(id);
+    if (found == reads_.end()) return;
+    for (auto key : found->second) {
+        auto it = depMap_.find(*key);
         it->second.erase(id);
-        if (it->second.empty()) it = depMap_.erase(it);
-        else ++it;
+        if (it->second.empty()) depMap_.erase(it);
     }
+    found->second.clear();
+}
+
+void ScriptRuntime::DisposeEffect(uint64_t id) {
+    ClearReads(id);
+    reads_.erase(id);
+    effects_.erase(id);
+}
+
+void ScriptRuntime::RefreshEffect(uint64_t id) {
+    auto it = effects_.find(id);
+    if (it == effects_.end()) return;
+    ClearReads(id);
+    const uint64_t prev = activeEffectId_;
+    activeEffectId_ = id;
+    it->second();
+    activeEffectId_ = prev;
 }
 
 void ScriptRuntime::TrackRead(void* target_ptr, const std::string& key) {
-    if (activeEffectId_ == 0) return;
-    depMap_[DepKey{target_ptr, key}].insert(activeEffectId_);
+    if (!activeEffectId_) return;
+    auto it = depMap_.try_emplace(DepKey{target_ptr, key}).first;
+    if (it->second.insert(activeEffectId_).second)
+        reads_[activeEffectId_].push_back(&it->first);
 }
 
 void ScriptRuntime::TriggerWrite(void* target_ptr, const std::string& key) {
@@ -401,7 +418,7 @@ void ScriptRuntime::TriggerWrite(void* target_ptr, const std::string& key) {
 
     // Snapshot the effect set: re-running effects re-collects deps and may
     // mutate depMap_ underneath us.
-    std::set<uint64_t> snapshot = it->second;
+    const std::vector<uint64_t> snapshot(it->second.begin(), it->second.end());
     for (uint64_t id : snapshot) {
         auto fnIt = effects_.find(id);
         if (fnIt == effects_.end()) continue;
