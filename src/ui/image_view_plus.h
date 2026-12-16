@@ -92,6 +92,7 @@ public:
     void SetLoading(bool on);
     bool IsLoading() const { return loading_; }
     // 加载转圈靠 OnDraw 按时间画, 只要帧不推状态。
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return loading_; }
     AnimTick TickAnimation() override { return {false, loading_}; }
 

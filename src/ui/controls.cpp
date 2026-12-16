@@ -2638,6 +2638,7 @@ bool ScrollViewWidget::OnMouseDown(const MouseEvent& e) {
 }
 
 bool ScrollViewWidget::OnMouseMove(const MouseEvent& e) {
+    const bool wasInside = hovered, wasOverBar = hoveringBar_;
     hovered = Contains(e.x, e.y);
     if (draggingThumb_) {
         float visH = VisibleHeight();
@@ -2656,7 +2657,7 @@ bool ScrollViewWidget::OnMouseMove(const MouseEvent& e) {
     }
     // Detect hover over scrollbar area for visual width change (no layout impact)
     hoveringBar_ = NeedsScrollbar() && hovered && e.x >= rect.right - kBarSpace - 2 && e.x < rect.right - 2;
-    return hovered;
+    return wasInside != hovered || wasOverBar != hoveringBar_;
 }
 
 bool ScrollViewWidget::OnMouseUp(const MouseEvent& e) {

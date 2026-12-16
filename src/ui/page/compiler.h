@@ -19,13 +19,15 @@ CompiledPage Compile(const ui::uix::Node& root,
 // affects iteration and conditional widgets together with the host.
 CompiledPage CompileIterationTemplate(const ui::uix::Node& root,
                                       const ui::css::Stylesheet& sheet,
-                                      std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars);
+                                      std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars,
+                                      Widget* parent = nullptr);
 
 // Compile a v-if conditional template — same as Compile but does NOT
 // treat the root node's v-if as a trigger (the runtime decided to mount).
 CompiledPage CompileConditionalTemplate(const ui::uix::Node& root,
                                         const ui::css::Stylesheet& sheet,
-                                        std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars);
+                                        std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars,
+                                        Widget* parent = nullptr);
 
 // Rewrite library-provided theme tokens (--bg / --fg / --accent / ...) in
 // place using the current `theme::Current()` palette. User-pinned :root

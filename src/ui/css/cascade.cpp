@@ -1,4 +1,5 @@
 #include "cascade.h"
+#include "../style_index.h"
 #include <algorithm>
 #include <unordered_set>
 
@@ -117,7 +118,11 @@ ComputedStyle ComputeStyle(const Stylesheet& sheet,
     int order = 0;
 
     // 1. Walk rules; for matching ones, collect declarations with specificity.
-    for (const auto& rule : sheet.rules) {
+    std::vector<size_t> candidates;
+    if (sheet.index) sheet.index->candidates(node, candidates);
+    const size_t count = sheet.index ? candidates.size() : sheet.rules.size();
+    for (size_t i = 0; i < count; ++i) {
+        const auto& rule = sheet.rules[sheet.index ? candidates[i] : i];
         // Find best matching selector in the list (they share declarations).
         int bestSpec = -1;
         for (const auto& sel : rule.selectors) {

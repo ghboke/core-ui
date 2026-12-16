@@ -6,6 +6,7 @@
 #include "../uix/template_parser.h"
 #include "../uix/sfc_parser.h"
 #include "../css/css_parser.h"
+#include "../style_index.h"
 
 #ifdef small
 #undef small
@@ -359,6 +360,7 @@ bool CompileAndAttachPage(PageEntry& e, const std::string& rawText) {
     // CompiledPage afterwards would change the object's address otherwise.
     auto sheetOwned = std::make_unique<ui::css::Stylesheet>(std::move(sheet));
 
+    sheetOwned->index = std::make_shared<ui::css::StyleIndex>(*sheetOwned);
     auto compiled = Compile(*tplResult.root, *sheetOwned);
     if (!compiled.root) {
         std::ostringstream os;

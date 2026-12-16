@@ -24,6 +24,7 @@
 
 namespace ui {
 
+namespace css { class StyleIndex; }
 class Renderer;
 struct MouseEvent;
 
@@ -76,6 +77,16 @@ inline bool& ShowFocusRing() {
 class UI_API Widget : public std::enable_shared_from_this<Widget> {
 public:
     virtual ~Widget();
+
+    // Monotone summary. Removing a child can only add an unnecessary
+    // traversal, never an invalid pointer. No controls are retained here.
+    enum InputKind : unsigned { InputCombo = 1, InputScroll = 2, InputSplit = 4, InputFlyout = 8, InputNumber = 16, InputAnimation = 32 };
+    virtual unsigned OwnInput() const { return 0; }
+    unsigned BranchInputs() const { return inputChildren_ | OwnInput(); }
+    void IncludeInputs(unsigned bits) {
+        for (Widget* w = this; w && (bits & ~w->inputChildren_); w = w->parent_)
+            w->inputChildren_ |= bits;
+    }
 
     // ---- Tree ----
     void AddChild(WidgetPtr child);
@@ -349,9 +360,10 @@ public:
     // any state bit changes (hovered/pressed/focused_/enabled) — it only runs
     // the recompute when the bit set actually differs from the last snapshot.
     std::function<void(uint32_t stateBits)> recomputeStyle;
+    std::shared_ptr<const css::StyleIndex> styleIndex;
     uint32_t lastStateBits = 0;
     uint32_t CurrentStateBits() const;
-    void RefreshCssState();
+    bool RefreshCssState();
 
     // ---- State-dependent styles (from :hover, :pressed, etc.) ----
     struct StateColors {
@@ -538,6 +550,7 @@ public:
     }
 
 protected:
+    unsigned inputChildren_ = 0;
     Widget* parent_ = nullptr;
     std::vector<WidgetPtr> children_;
     bool paintedOnce_ = false;   // see PaintedOnce() / MarkPainted() above

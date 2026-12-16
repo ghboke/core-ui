@@ -187,6 +187,13 @@ static void SetWindowScaleAtCenter(HWND hwnd, float centerX, float centerY,
 }
 
 // ---- Helper: tree traversal ----
+template<class F>
+static void ForInput(Widget* w, Widget::InputKind kind, const F& fn) {
+    if (!(w->BranchInputs() & kind)) return;
+    if (kind == Widget::InputAnimation || (w->OwnInput() & kind)) fn(w);
+    for (auto& child : w->Children()) ForInput(child.get(), kind, fn);
+}
+
 static void ForEachWidget(Widget* w, const std::function<void(Widget*)>& fn) {
     fn(w);
     for (auto& c : w->Children()) ForEachWidget(c.get(), fn);
@@ -796,7 +803,10 @@ void UiWindowImpl::RequestInputPaint() {
                 TraceF64("deadline_in_ms", plan.now ? 0.0
                              : (double)(plan.deadline - now.QuadPart) * 1000.0 / (double)freq.QuadPart)});
     if (plan.now) {
-        InvalidateNow();
+        // Invalidate queues a render message independently of WM_PAINT.
+        // Allow hover changes and host row decorations to share this frame.
+        if (pressedWidget_) InvalidateNow();
+        else Invalidate();
         return;
     }
     inputPaintPending_ = true;
@@ -1450,7 +1460,7 @@ void UiWindowImpl::UpdateToggleAnimTimer() {
 
     animationHost_.Clear();
     if (root_) {
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputAnimation, [&](Widget* w) {
             /* 每次重建都先 Clear: 控件自己报还在动, 漏报会让在飞的动画停在半路。 */
             if (w->AnimationActive())
                 animationHost_.RegisterWidget(w, w->AnimationInvalidationFlags());
@@ -1469,6 +1479,9 @@ void UiWindowImpl::UpdateToggleAnimTimer() {
 void UiWindowImpl::RegisterAnimatingWidget(Widget* w, AnimationInvalidation invalidation) {
     if (!hwnd_ || !w) return;
 
+    // A host-defined widget can start animating after it was mounted.
+    // Include the branch in future rebuilds, even for non-control types.
+    w->IncludeInputs(Widget::InputAnimation);
     animationHost_.RegisterWidget(w, invalidation);
     EnsureAnimationTimer();
     Invalidate();
@@ -2116,7 +2129,7 @@ LRESULT UiWindowImpl::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             // plain arrow and stop here.
             if (root_) {
                 bool inDropdown = false;
-                ForEachWidget(root_.get(), [&](Widget* w) {
+                ForInput(root_.get(), Widget::InputCombo, [&](Widget* w) {
                     if (inDropdown) return;
                     auto* cb = dynamic_cast<ComboBoxWidget*>(w);
                     if (!cb || !cb->IsOpen()) return;
@@ -2138,6 +2151,7 @@ LRESULT UiWindowImpl::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
             if (root_) {
                 bool splitterCursor = false;
                 std::function<bool(Widget*)> checkSplitter = [&](Widget* w) -> bool {
+                    if (!(w->BranchInputs() & Widget::InputSplit)) return false;
                     auto* sp = dynamic_cast<SplitterWidget*>(w);
                     if (sp) {
                         LPCTSTR cursor = sp->IsVertical() ? IDC_SIZENS : IDC_SIZEWE;
@@ -3006,29 +3020,41 @@ void UiWindowImpl::OnMouseMove(float x, float y) {
 
     BeginInputMove();   // 到 RequestInputPaint 之前: 期间的 Invalidate 只记脏 (这一段没有提前 return)
 
+    const auto passive = [](const Widget* w) {
+        return w && !w->stateColors.hoverBg && !w->onMouseMoveHook &&
+            !w->onMouseEnterHook && !w->onMouseLeaveHook &&
+            (w->cssTag == "div" || w->cssTag == "span" || w->cssTag == "label" ||
+             w->cssTag == "svg" || w->cssTag == "img");
+    };
     if (root_) {
         auto* hit = root_->HitTest(dx, dy);
         if (hoveredWidget_ != hit) {
-            repaintNow = true;
+            repaintNow = tooltipVisible_ || !hoveredWidget_ || !hit;
             hoverChanged = true;
             // Hover propagation: every widget in the new hit's ancestor chain
             // is "hovered", every widget in the old chain that's no longer in
             // the new chain leaves hover. Mirrors CSS :hover semantics so a
             // div with `@click` / `:hover` styles fires regardless of which
             // descendant the mouse actually landed on.
-            std::unordered_set<Widget*> oldChain, newChain;
-            for (Widget* w = hoveredWidget_; w; w = w->Parent()) oldChain.insert(w);
-            for (Widget* w = hit; w; w = w->Parent()) newChain.insert(w);
+            // Only the paths below the common ancestor change. Avoid two
+            // sets of heap nodes, keeping a local snapshot for nested events.
+            std::vector<Widget*> oldChain, newChain;
+            oldChain.reserve(16);
+            newChain.reserve(16);
+            for (auto* w = hoveredWidget_; w; w = w->Parent()) oldChain.push_back(w);
+            for (auto* w = hit; w; w = w->Parent()) newChain.push_back(w);
+            while (!oldChain.empty() && !newChain.empty() && oldChain.back() == newChain.back()) {
+                oldChain.pop_back();
+                newChain.pop_back();
+            }
             for (Widget* w : oldChain) {
-                if (newChain.count(w)) continue;
                 w->hovered = false;
-                w->RefreshCssState();
+                if (w->RefreshCssState() || !passive(w)) repaintNow = true;
                 if (w->onMouseLeaveHook) w->onMouseLeaveHook();
             }
             for (Widget* w : newChain) {
-                if (oldChain.count(w)) continue;
                 w->hovered = true;
-                w->RefreshCssState();
+                if (w->RefreshCssState() || !passive(w)) repaintNow = true;
                 if (w->onMouseEnterHook) {
                     MouseEvent enterE{dx, dy};
                     StampDomMouseState(enterE);
@@ -3070,7 +3096,7 @@ void UiWindowImpl::OnMouseMove(float x, float y) {
             if (hit->OnMouseMove(e)) repaintNow = true;
         }
 
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputCombo, [&](Widget* w) {
             auto* cb = dynamic_cast<ComboBoxWidget*>(w);
             if (cb && cb->IsOpen()) {
                 MouseEvent e{dx, dy};
@@ -3079,7 +3105,7 @@ void UiWindowImpl::OnMouseMove(float x, float y) {
         });
 
         // Update ScrollView scrollbar hover state (overlay scrollbar)
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputScroll, [&](Widget* w) {
             auto* sv = dynamic_cast<ScrollViewWidget*>(w);
             if (sv && sv->visible && sv->NeedsScrollbar()) {
                 MouseEvent e{dx, dy};
@@ -3091,8 +3117,10 @@ void UiWindowImpl::OnMouseMove(float x, float y) {
      * 控件 (Slider 圆点、Toggle、图片缩放、加载转圈…) 都自己登记, 同一控件里移动不用扫。 */
     if (hoverChanged) UpdateToggleAnimTimer();
     --inputMoveDepth_;
-    (void)repaintNow;   // 不论有无变化都请求一帧 (有的控件改了内部状态却返回 false), 但合并
-    RequestInputPaint();
+    // A move over the same passive element, with no dirty paint, does
+    // not produce a new image. Never short-circuit input dispatch, timers,
+    // controls with internal tracking, pressed moves or the scrollbar.
+    if (repaintNow || inputPaintDirty_ || !passive(hoveredWidget_)) RequestInputPaint();
 
     /* 模拟移动不登记离开跟踪: 真实光标不在窗口上时系统会立刻发 WM_MOUSELEAVE,
      * 把刚模拟出来的悬停清掉, 悬停相关的自动化验证就看光标停在哪碰运气。 */
@@ -3125,7 +3153,7 @@ void UiWindowImpl::OnMouseDown(float x, float y) {
         SetFocus(target);
 
         // Clear NumberBox focus when clicking elsewhere
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputNumber, [&](Widget* w) {
             auto* nb = dynamic_cast<NumberBoxWidget*>(w);
             if (nb && nb != target && nb != hit) {
                 if (nb->focused) { nb->focused = false; }
@@ -3136,7 +3164,7 @@ void UiWindowImpl::OnMouseDown(float x, float y) {
     // Check open ComboBox dropdowns
     {
         bool handledByDropdown = false;
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputCombo, [&](Widget* w) {
             if (handledByDropdown) return;
             auto* cb = dynamic_cast<ComboBoxWidget*>(w);
             if (!cb || !cb->IsOpen()) return;
@@ -3168,7 +3196,7 @@ void UiWindowImpl::OnMouseDown(float x, float y) {
     // Check open Flyouts — dismiss on outside click, forward on inside click
     {
         bool handledByFlyout = false;
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputFlyout, [&](Widget* w) {
             if (handledByFlyout) return;
             auto* fw = dynamic_cast<FlyoutWidget*>(w);
             if (!fw || !fw->IsOpen()) return;
@@ -3190,7 +3218,7 @@ void UiWindowImpl::OnMouseDown(float x, float y) {
     // Check ScrollView scrollbar clicks (overlay scrollbar area)
     {
         bool handledByScrollbar = false;
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputScroll, [&](Widget* w) {
             if (handledByScrollbar) return;
             auto* sv = dynamic_cast<ScrollViewWidget*>(w);
             if (!sv || !sv->visible || !sv->NeedsScrollbar()) return;
@@ -3445,7 +3473,7 @@ void UiWindowImpl::OnMouseWheel(float x, float y, int delta) {
         // HitTest would otherwise deliver this wheel event to the ScrollView
         // or other widget behind it.
         bool handledByDropdown = false;
-        ForEachWidget(root_.get(), [&](Widget* w) {
+        ForInput(root_.get(), Widget::InputCombo, [&](Widget* w) {
             if (handledByDropdown) return;
             auto* cb = dynamic_cast<ComboBoxWidget*>(w);
             if (cb && cb->IsOpen() && cb->OnMouseWheel(e)) {

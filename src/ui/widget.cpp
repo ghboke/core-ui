@@ -1,4 +1,5 @@
 #include "widget.h"
+#include "style_index.h"
 #include "renderer.h"
 #include "event.h"
 #include "theme.h"
@@ -113,12 +114,14 @@ Widget::~Widget() {
 // ---- Widget tree ----
 
 void Widget::AddChild(WidgetPtr child) {
+    IncludeInputs(child->BranchInputs());
     child->parent_ = this;
     children_.push_back(std::move(child));
 }
 
 void Widget::InsertChild(size_t index, WidgetPtr child) {
     if (!child) return;
+    IncludeInputs(child->BranchInputs());
     child->parent_ = this;
     if (index > children_.size()) index = children_.size();
     children_.insert(children_.begin() + index, std::move(child));
@@ -159,7 +162,10 @@ void Widget::ReplaceChildRange(size_t at, size_t removeCount,
         replacement.end());
     if (replacement.empty()) return;
 
-    for (auto& c : replacement) c->parent_ = this;
+    for (auto& c : replacement) {
+        IncludeInputs(c->BranchInputs());
+        c->parent_ = this;
+    }
     children_.insert(children_.begin() + static_cast<ptrdiff_t>(at),
                      std::make_move_iterator(replacement.begin()),
                      std::make_move_iterator(replacement.end()));
@@ -390,13 +396,21 @@ static void RecomputeSubtreeStyles(Widget* w) {
     }
 }
 
-void Widget::RefreshCssState() {
-    if (!recomputeStyle) return;
+bool Widget::RefreshCssState() {
+    if (!recomputeStyle) return false;
     uint32_t bits = CurrentStateBits();
-    if (bits == lastStateBits) return;
+    if (bits == lastStateBits) return false;
+    const auto changed = bits ^ lastStateBits;
     lastStateBits = bits;
+    if (styleIndex) {
+        const auto deps = styleIndex->states(cssTag, id, classList, dynamicClasses);
+        if (deps.self & changed) RecomputeStyleNow(bits);
+        if (deps.children & changed) RecomputeSubtreeStyles(this);
+        return ((deps.self | deps.children) & changed) != 0;
+    }
     RecomputeStyleNow(bits);
     RecomputeSubtreeStyles(this);
+    return true;
 }
 
 // NOTE: hook firing (onMouseXxxHook → @mousedown / @mouseup / etc.) used to
