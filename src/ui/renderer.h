@@ -19,6 +19,8 @@
 #include "theme.h"
 #include "display_list.h"
 #include "render_handles.h"
+#include "text_cache.h"
+#include "svg_cache.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -382,6 +384,7 @@ public:
 
     // 临时设置渲染目标（用于缓存等场景）
     void SetTarget(ID2D1DeviceContext* target) {
+        svgCache_.reset();
         ctx_ = target;
         ctx5_.Reset();
         if (ctx_) {
@@ -529,6 +532,8 @@ private:
     bool CreateUlwBitmaps(UINT width, UINT height, UINT dpi);
     HRESULT PublishUlwFrame();
     std::unordered_map<ColorKey, ComPtr<ID2D1SolidColorBrush>, ColorKeyHash> brushCache_;
+    TextCache textCache_;
+    SvgReplayCache svgCache_;
     std::unordered_map<TextFormatKey, ComPtr<IDWriteTextFormat>, TextFormatKeyHash> textFormatCache_;
     /* 线型缓存 [dash 0..3][0=默认平头斜接, 1=圆头圆角]。
      * dash: 0=实线 1=虚线 2=点线 3=点划线 (D2D1_DASH_STYLE 的前四种)。

@@ -284,6 +284,8 @@ private:
      * 上一帧提交的 QPC 时刻。 */
     bool        inputPaintPending_ = false;
     bool        inputPaintDirty_ = false;
+    // Only size hints survive a frame. Never retain images or text here.
+    size_t nextCommands_ = 0, nextTexts_ = 0, nextImages_ = 0;
     int         inputMoveDepth_ = 0;     // >0: 正在处理鼠标移动, Invalidate 只记脏
     int64_t     inputMoveStartQpc_ = 0;  // 最外层这次移动开始处理的时刻 (判嵌套消息循环)
     int64_t     inputPaintDeadline_ = 0; // 已约好那一帧的时刻 (过点太久没到就重新约)
