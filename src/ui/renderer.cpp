@@ -247,6 +247,7 @@ bool Renderer::Init() {
     dwFactory_  = ownedDwFactory_.Get();
     wicFactory_ = ownedWicFactory_.Get();
     brushCache_.clear();
+    textCache_.reset();
     textFormatCache_.clear();
     return true;
 }
@@ -257,6 +258,7 @@ bool Renderer::Init(ID2D1Factory1* factory, IDWriteFactory* dwFactory, IWICImagi
     dwFactory_  = dwFactory;
     wicFactory_ = wicFactory;
     brushCache_.clear();
+    textCache_.reset();
     textFormatCache_.clear();
     /* build 314: UI 线程的 Renderer 只排版测量不建 RT, 以前回退字体链永远是空的
      * (测量和渲染线程实际绘制用的字体不一致)。这里就按全局设置建好。 */
@@ -711,6 +713,7 @@ void Renderer::ReleaseRenderTarget() {
     frameSlotHeld_ = false;
     swapChainFlags_ = 0;
     swapChain_.Reset();
+    svgCache_.reset();
     ctx5_.Reset();
     ctx_.Reset();
     dcompVisual_.Reset();
@@ -792,6 +795,7 @@ void Renderer::Resize(UINT width, UINT height) {
 }
 
 void Renderer::BeginDraw() {
+    textCache_.begin();
     DebugAssertTargetThread("BeginDraw");
     EnsureTextSettingsCurrent();   // build 314: 渲染线程在自己线程上跟进全局字体变化
     transformStack_.clear();
@@ -801,6 +805,7 @@ void Renderer::BeginDraw() {
 }
 
 HRESULT Renderer::EndDraw() {
+    textCache_.end();
     DebugAssertTargetThread("EndDraw");
     TraceScope scope("core_renderer", "renderer_end_draw_duration");
     HRESULT hr = S_OK;
@@ -1041,6 +1046,7 @@ bool Renderer::BeginOffscreen(uint32_t width, uint32_t height) {
     wicFactory_   = ownedWicFactory_.Get();
     /* 缓存里的 brush / 线型都属于别的工厂, 换工厂必须清空 */
     brushCache_.clear();
+    textCache_.reset();
     textFormatCache_.clear();
     for (auto& row : strokeStyles_)
         for (auto& s : row) s.Reset();
@@ -1395,6 +1401,7 @@ void Renderer::EnsureTextSettingsCurrent() {
     if (gen == textSettingsGen_) return;
     textSettings_    = theme::SnapshotTextSettings();
     textSettingsGen_ = textSettings_.generation;
+    textCache_.reset();
     textFormatCache_.clear();
     if (dwFactory_) RebuildFontFallback();
     ApplyTextRenderMode();
@@ -1402,6 +1409,7 @@ void Renderer::EnsureTextSettingsCurrent() {
 
 void Renderer::SetDefaultFontFamily(const wchar_t* family) {
     defaultFontOverride_ = family ? family : L"";
+    textCache_.reset();
     textFormatCache_.clear();  /* 缓存失效 */
     RebuildFontFallback();
 }
@@ -1409,6 +1417,7 @@ void Renderer::SetDefaultFontFamily(const wchar_t* family) {
 void Renderer::SetCjkFonts(const wchar_t* latin, const wchar_t* cjk) {
     latinFontOverride_ = latin ? latin : L"";
     cjkFontOverride_   = cjk   ? cjk   : L"";
+    textCache_.reset();
     textFormatCache_.clear();
     RebuildFontFallback();
 }
@@ -1724,6 +1733,7 @@ void Renderer::DrawText(const std::wstring& text, const D2D1_RECT_F& rect, const
         style.weight = static_cast<int>(weight);
         style.word_wrap = wordWrap;
         recorder->DrawText(text, rect, style);
+        if (!ctx_) return;
     }
     auto brush = GetBrush(color);
     /* build 314: 没指定字体走 DefaultFontFamily (窗口 > ui_theme_set_default_font),
@@ -1746,6 +1756,10 @@ void Renderer::DrawText(const std::wstring& text, const D2D1_RECT_F& rect, const
         drawLayoutH += kVerticalOverhangPad * 2.0f;
     }
 
+    if (auto* run = textCache_.next(text, fmt.Get(), layoutW, drawLayoutH, align, vAlign, wordWrap)) {
+        ctx_->DrawTextLayout({rect.left, drawTop}, run, brush.Get());
+        return;
+    }
     ComPtr<IDWriteTextLayout> layout;
     HRESULT hr = dwFactory_->CreateTextLayout(
         text.c_str(), (UINT32)text.length(), fmt.Get(), layoutW, drawLayoutH, &layout);
@@ -1765,6 +1779,7 @@ void Renderer::DrawText(const std::wstring& text, const D2D1_RECT_F& rect, const
         if (ellipsis) layout->SetTrimming(&trimming, ellipsis.Get());
     }
 
+    textCache_.store(layout.Get());
     ctx_->DrawTextLayout({rect.left, drawTop}, layout.Get(), brush.Get());
 }
 
@@ -1792,20 +1807,22 @@ float Renderer::MeasureTextWidth(const std::wstring& text, float fontSize,
     auto fmt = GetTextFormat(fontSize, family, weight);
     if (!fmt) return 0.0f;
 
-    ComPtr<IDWriteTextLayout> layout;
-    HRESULT hr = dwFactory_->CreateTextLayout(
-        text.c_str(),
-        static_cast<UINT32>(text.length()),
-        fmt.Get(),
-        std::numeric_limits<float>::max(),
-        fontSize * 2.0f + 8.0f,
-        layout.GetAddressOf());
-    if (FAILED(hr) || !layout) return 0.0f;
+    return textCache_.measure(text, fmt.Get(), 0, false, [&]() {
+        ComPtr<IDWriteTextLayout> layout;
+        HRESULT hr = dwFactory_->CreateTextLayout(
+            text.c_str(),
+            static_cast<UINT32>(text.length()),
+            fmt.Get(),
+            std::numeric_limits<float>::max(),
+            fontSize * 2.0f + 8.0f,
+            layout.GetAddressOf());
+        if (FAILED(hr) || !layout) return 0.0f;
 
-    DWRITE_TEXT_METRICS metrics{};
-    hr = layout->GetMetrics(&metrics);
-    if (FAILED(hr)) return 0.0f;
-    return metrics.widthIncludingTrailingWhitespace;
+        DWRITE_TEXT_METRICS metrics{};
+        hr = layout->GetMetrics(&metrics);
+        if (FAILED(hr)) return 0.0f;
+        return metrics.widthIncludingTrailingWhitespace;
+    });
 }
 
 float Renderer::MeasureTextHeight(const std::wstring& text, float maxWidth, float fontSize,
@@ -1815,20 +1832,23 @@ float Renderer::MeasureTextHeight(const std::wstring& text, float maxWidth, floa
     auto fmt = GetTextFormat(fontSize, DefaultFontFamily(), weight);
     if (!fmt) return fontSize + 4.0f;
 
-    ComPtr<IDWriteTextLayout> layout;
-    HRESULT hr = dwFactory_->CreateTextLayout(
-        text.c_str(),
-        static_cast<UINT32>(text.length()),
-        fmt.Get(),
-        maxWidth,
-        10000.0f,
-        layout.GetAddressOf());
-    if (FAILED(hr) || !layout) return fontSize + 4.0f;
+    const float value = textCache_.measure(text, fmt.Get(), maxWidth, true, [&]() {
+        ComPtr<IDWriteTextLayout> layout;
+        HRESULT hr = dwFactory_->CreateTextLayout(
+            text.c_str(),
+            static_cast<UINT32>(text.length()),
+            fmt.Get(),
+            maxWidth,
+            10000.0f,
+            layout.GetAddressOf());
+        if (FAILED(hr) || !layout) return 0.0f;
 
-    DWRITE_TEXT_METRICS metrics{};
-    hr = layout->GetMetrics(&metrics);
-    if (FAILED(hr)) return fontSize + 4.0f;
-    return metrics.height;
+        DWRITE_TEXT_METRICS metrics{};
+        hr = layout->GetMetrics(&metrics);
+        if (FAILED(hr)) return 0.0f;
+        return metrics.height;
+    });
+    return value > 0.0f ? value : fontSize + 4.0f;
 }
 
 void Renderer::DrawIcon(const std::wstring& glyph, const D2D1_RECT_F& rect, const D2D1_COLOR_F& color, float fontSize) {
@@ -3109,7 +3129,7 @@ void Renderer::ReplayDisplayList(const DisplayList& list) {
             ctx5_->GetTransform(&oldXform);
             DrawSvgStepsOrdered(ctx5_.Get(), ref.steps, ref.viewport_w,
                                 ref.viewport_h, cmd.transform * oldXform,
-                                nullptr, nullptr);
+                                svgCache_.lookup(ref), nullptr);
             ctx5_->SetTransform(oldXform);
             break;
         }
@@ -3124,6 +3144,7 @@ void Renderer::ReplayDisplayList(const DisplayList& list) {
             break;
         }
     }
+    svgCache_.end();
     PruneImageBitmapCacheTo(list.image_refs);
 }
 

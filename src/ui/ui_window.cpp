@@ -2679,6 +2679,9 @@ DisplayList UiWindowImpl::OnPaint(uint64_t frameGeneration) {
     DisplayListRecorder* previousRecorder = nullptr;
     if (recordDisplayList) {
         DisplayList base;
+        base.commands.reserve(nextCommands_);
+        base.text_pool.reserve(nextTexts_);
+        base.image_refs.reserve(nextImages_);
         base.window_id = renderWindowId_.window_id;
         base.generation = frameGeneration;
         base.width_px = static_cast<int>(clientWidthPx_);
@@ -2832,7 +2835,11 @@ DisplayList UiWindowImpl::OnPaint(uint64_t frameGeneration) {
     }
     TraceEvent("core_window", "on_paint_end");
     if (recordDisplayList) {
-        return recorder.Finish();
+        auto list = recorder.Finish();
+        nextCommands_ = std::min<size_t>(4096, list.commands.size());
+        nextTexts_ = std::min<size_t>(1024, list.text_pool.size());
+        nextImages_ = std::min<size_t>(512, list.image_refs.size());
+        return list;
     }
     return {};
 }
