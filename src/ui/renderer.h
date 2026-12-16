@@ -107,7 +107,7 @@ public:
     bool CreateRenderTargetUlw(HWND hwnd, std::shared_ptr<LayeredFrameBuffer> buffer);
     bool IsUlwTarget() const { return ulwBuffer_ != nullptr; }
     void ReleaseRenderTarget();
-    void Resize(UINT width, UINT height);
+    bool Resize(UINT width, UINT height);
     void BeginDraw();
     HRESULT EndDraw();
     HRESULT PresentPrepared(bool skipVSync);
