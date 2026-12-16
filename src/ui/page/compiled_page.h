@@ -119,6 +119,7 @@ struct CompiledMenuItem {
 };
 
 struct CompiledMenu {
+    bool deferItems = false;
     std::string  id;                    // <menu id="X"> ; 可空
     std::string  triggerSelector;       // "#btnId" → 该元素 click/rclick 自动 show menu
     std::string  triggerEvent;          // "click" (默认) | "rclick"
