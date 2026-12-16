@@ -1,4 +1,5 @@
 #include "page_state.h"
+#include "../style_index.h"
 #include "compiler.h"
 #include "svg_widget.h"
 #include "../event.h"
@@ -792,7 +793,14 @@ void PageState::ApplyBindingToWidget(Widget* w, const std::string& prop, const u
             } else tok += c;
         }
         if (!tok.empty()) tokens.push_back(std::move(tok));
+        if (w->dynamicClasses == tokens) return;
+        const bool recurse = !w->styleIndex ||
+            w->styleIndex->affectsChildren(w->dynamicClasses, tokens);
         w->dynamicClasses = std::move(tokens);
+        if (!recurse) {
+            if (w->recomputeStyle) w->RecomputeStyleNow(w->lastStateBits);
+            return;
+        }
         std::function<void(Widget*)> refresh = [&](Widget* x) {
             if (x->recomputeStyle) x->RecomputeStyleNow(x->lastStateBits);
             for (auto& c : x->Children()) refresh(c.get());
@@ -2185,7 +2193,7 @@ void PageState::WireConditional(const CompiledConditional& c) {
                 ui::RequestLayout();
                 auto sub = CompileConditionalTemplate(*rtRaw->templateNode,
                                                      *rtRaw->sheet,
-                                                     page_.cssVars);
+                                                     page_.cssVars, rtRaw->parent);
                 if (!sub.root) return;
                 rtRaw->mounted = sub.root;
                 if (rtRaw->parent) {
@@ -2730,7 +2738,7 @@ std::unique_ptr<CondInIter> PageState::BuildCondInIter(
                 ui::RequestLayout();
                 auto sub = CompileConditionalTemplate(*crRaw->templateNode,
                                                       *page_.ownedStylesheet,
-                                                      page_.cssVars);
+                                                      page_.cssVars, crRaw->parent);
                 if (!sub.root) return;
                 crRaw->mounted = sub.root;
                 if (crRaw->parent) {
@@ -2861,7 +2869,7 @@ std::unique_ptr<PageState::JsLoopIteration> PageState::BuildJsIteration(
 
     iter->subPage = CompileIterationTemplate(*rt.spec->templateNode,
                                               *page_.ownedStylesheet,
-                                              page_.cssVars);
+                                              page_.cssVars, rt.spec->parentWidget);
     if (!iter->subPage.root) return iter;
     iter->mountedRoot = iter->subPage.root;
 

@@ -172,6 +172,7 @@ public:
     EasingFunction GetEasingFunction() const { return checkAnim_.Easing(); }
 
     void UpdateAnimation();
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return animating_; }
     AnimTick TickAnimation() override {
         if (!animating_) return {false, false};
@@ -217,6 +218,7 @@ public:
 
     void UpdateThumbAnimation();
     bool ThumbAnimating() const { return thumbScale_.Active(); }
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return ThumbAnimating(); }
     // 在清单里就每帧推进 (拇指刚播完的那帧也要采样到终值)。
     AnimTick TickAnimation() override {
@@ -544,6 +546,7 @@ private:
 // ---- ComboBox ----
 class UI_API ComboBoxWidget : public Widget {
 public:
+    unsigned OwnInput() const override { return Widget::InputCombo; }
     explicit ComboBoxWidget(std::vector<std::wstring> items)
         : items_(std::move(items)) { focusable = true; }
 
@@ -659,6 +662,7 @@ UI_API std::wstring DragGhostText(const Widget* source);
 // ---- ScrollView ----
 class UI_API ScrollViewWidget : public Widget {
 public:
+    unsigned OwnInput() const override { return Widget::InputScroll; }
     void SetContent(WidgetPtr content);
 
     float ScrollY() const { return scrollY_; }
@@ -737,6 +741,7 @@ public:
     EasingFunction GetEasingFunction() const { return selectAnim_.Easing(); }
 
     void UpdateAnimation();
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return animating_; }
     AnimTick TickAnimation() override {
         if (!animating_) return {false, false};
@@ -786,6 +791,7 @@ public:
 
     void UpdateAnimation();
     void UpdateCachedColors();
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return animating_; }
     AnimTick TickAnimation() override {
         if (!animating_) return {false, false};
@@ -857,6 +863,7 @@ public:
 
     void UpdateAnimation();
     // 不定进度一直要帧 (OnDraw 按时间画流动条)。
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return animating_ || indeterminate_; }
     AnimTick TickAnimation() override {
         bool ticked = false;
@@ -926,6 +933,7 @@ public:
     }
     bool ShowSpinner() const { return showSpinner_; }
     // 转圈靠 OnDraw 按时间画, 只要帧不推状态。
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return active_ && showSpinner_; }
     AnimTick TickAnimation() override { return {false, active_ && showSpinner_}; }
 
@@ -1018,6 +1026,7 @@ public:
     void SetLoading(bool on);
     bool IsLoading() const { return loading_; }
     // 加载转圈靠 OnDraw 按时间画, 只要帧不推状态。
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return loading_; }
     AnimTick TickAnimation() override { return {false, loading_}; }
 
@@ -1343,6 +1352,7 @@ private:
 // ---- Splitter ----
 class UI_API SplitterWidget : public Widget {
 public:
+    unsigned OwnInput() const override { return Widget::InputSplit; }
     explicit SplitterWidget(bool vertical = false) : vertical_(vertical) {}
 
     float Ratio() const { return ratio_; }
@@ -1378,6 +1388,7 @@ public:
 
     void UpdateAnimation();
     // 展开高度每帧变: 要重排, 命中区域跟着变。
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return animating_; }
     AnimationInvalidation AnimationInvalidationFlags() const override {
         return AnimationInvalidation::Paint | AnimationInvalidation::Layout |
@@ -1415,6 +1426,7 @@ private:
 // ---- NumberBox (numeric input with up/down buttons) ----
 class UI_API NumberBoxWidget : public Widget {
 public:
+    unsigned OwnInput() const override { return Widget::InputNumber; }
     NumberBoxWidget(float min, float max, float value, float step = 1.0f);
 
     float Value() const { return value_; }
@@ -1485,6 +1497,7 @@ enum class FlyoutPlacement { Top, Bottom, Left, Right, Auto };
 
 class UI_API FlyoutWidget : public Widget {
 public:
+    unsigned OwnInput() const override { return Widget::InputFlyout; }
     FlyoutWidget();
 
     void SetContent(WidgetPtr content) { content_ = content; AddChild(content); }
@@ -1545,6 +1558,7 @@ public:
 
     void UpdateAnimation();
     // 侧栏宽度每帧变: 要重排, 命中区域跟着变。
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return animating_; }
     AnimationInvalidation AnimationInvalidationFlags() const override {
         return AnimationInvalidation::Paint | AnimationInvalidation::Layout |

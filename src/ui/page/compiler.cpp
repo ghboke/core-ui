@@ -129,6 +129,26 @@ bool IsMenuBgColorAttr(const std::string& name) {
 }
 
 // Build a MatchNode from the HTML element's static attrs, plus its parent.
+// A newly mounted loop must see the same ancestor classes, pseudo-states
+// and theme as an existing widget. Build parent links after storage is stable.
+std::vector<ui::css::MatchNode> LiveAncestors(Widget* parent) {
+    std::vector<ui::css::MatchNode> chain;
+    size_t count = 0;
+    for (auto* p = parent; p; p = p->Parent()) ++count;
+    chain.reserve(count);
+    for (auto* p = parent; p; p = p->Parent()) {
+        auto& node = chain.emplace_back();
+        node.tag = p->cssTag;
+        node.id = p->id;
+        node.classes.reserve(p->classList.size() + p->dynamicClasses.size());
+        node.classes.insert(node.classes.end(), p->classList.begin(), p->classList.end());
+        node.classes.insert(node.classes.end(), p->dynamicClasses.begin(), p->dynamicClasses.end());
+        node.stateBits = p->CurrentStateBits();
+    }
+    for (size_t i = 1; i < chain.size(); ++i) chain[i - 1].parent = &chain[i];
+    return chain;
+}
+
 ui::css::MatchNode BuildMatchNode(const ui::uix::Node& n, const ui::css::MatchNode* parent) {
     ui::css::MatchNode m;
     m.tag = n.tag;
@@ -824,6 +844,7 @@ void CompileElement(CompilerCtx& ctx,
 
     // Save the widget's identity so the runtime recompute can rebuild a
     // MatchNode chain (with parent links) when state or :class changes.
+    w->styleIndex = ctx.sheet.index;
     w->cssTag = node.tag;
     w->classList = m.classes;
 
@@ -849,22 +870,7 @@ void CompileElement(CompilerCtx& ctx,
                              basePosLeft, basePosTop, basePosRight, basePosBottom,
                              basePosLeftRaw, basePosTopRaw,
                              basePosRightRaw, basePosBottomRaw](uint32_t bits) {
-            // Build an ancestor chain from the widget tree.
-            std::vector<ui::css::MatchNode> chain;
-            for (Widget* p = rawW->Parent(); p; p = p->Parent()) {
-                ui::css::MatchNode pm;
-                pm.tag = p->cssTag;
-                pm.id  = p->id;
-                pm.classes = p->classList;
-                for (const auto& c : p->dynamicClasses) pm.classes.push_back(c);
-                // 祖先伪类参与匹配 (`.zone:hover .btn`): 不带状态位的话这类
-                // 选择器永远匹配失败。
-                pm.stateBits = p->CurrentStateBits();
-                chain.push_back(std::move(pm));
-            }
-            for (size_t i = 0; i < chain.size(); ++i) {
-                chain[i].parent = (i + 1 < chain.size()) ? &chain[i + 1] : nullptr;
-            }
+            auto chain = LiveAncestors(rawW->Parent());
             ui::css::MatchNode self;
             self.tag = rawW->cssTag;
             self.id  = rawW->id;
@@ -1715,25 +1721,29 @@ CompiledPage Compile(const ui::uix::Node& root,
 
 CompiledPage CompileIterationTemplate(const ui::uix::Node& root,
                                       const ui::css::Stylesheet& sheet,
-                                      std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars) {
+                                      std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars,
+                                      Widget* parent) {
     CompiledPage page;
     page.cssVars = parentVars ? parentVars
                               : std::make_shared<std::vector<std::pair<std::string, std::string>>>(
                                     CollectVarsWithTheme(sheet));
     CompilerCtx ctx{ sheet, page.cssVars, &page, true, false };
-    CompileElement(ctx, root, nullptr, nullptr);
+    auto chain = LiveAncestors(parent);
+    CompileElement(ctx, root, chain.empty() ? nullptr : chain.data(), nullptr);
     return page;
 }
 
 CompiledPage CompileConditionalTemplate(const ui::uix::Node& root,
                                         const ui::css::Stylesheet& sheet,
-                                        std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars) {
+                                        std::shared_ptr<std::vector<std::pair<std::string, std::string>>> parentVars,
+                                        Widget* parent) {
     CompiledPage page;
     page.cssVars = parentVars ? parentVars
                               : std::make_shared<std::vector<std::pair<std::string, std::string>>>(
                                     CollectVarsWithTheme(sheet));
     CompilerCtx ctx{ sheet, page.cssVars, &page, false, true };
-    CompileElement(ctx, root, nullptr, nullptr);
+    auto chain = LiveAncestors(parent);
+    CompileElement(ctx, root, chain.empty() ? nullptr : chain.data(), nullptr);
     return page;
 }
 

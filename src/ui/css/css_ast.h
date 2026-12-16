@@ -1,6 +1,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <memory>
 
 namespace ui::css {
 
@@ -67,8 +68,10 @@ struct Rule {
     int col  = 0;
 };
 
+class StyleIndex;
 struct Stylesheet {
     std::vector<Rule> rules;
+    std::shared_ptr<const StyleIndex> index;
 };
 
 // ---- Specificity ----

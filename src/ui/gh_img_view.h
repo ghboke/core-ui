@@ -209,6 +209,7 @@ public:
     bool  TickZoomAnimation();
     /* 平滑缩放走窗口动画心跳: 漏登记会让在飞的缩放停在半路。在绘制前推进,
      * 本帧 OnDraw 用的就是新倍率。 */
+    unsigned OwnInput() const override { return Widget::InputAnimation; }
     bool AnimationActive() const override { return zoomAnim_.active; }
     AnimTick TickAnimation() override {
         if (!zoomAnim_.active) return {false, false};
