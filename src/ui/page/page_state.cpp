@@ -1706,7 +1706,6 @@ void PageState::AttachWindow(uint64_t winHandle) {
 
 void PageState::DispatchQuickJSResize(int width, int height) {
     if (!jsRt_ || JS_IsUndefined(jsState_) || JS_IsUndefined(jsOptions_)) return;
-    EnsurePageLayout(this);
 
     JSContext* ctx = jsRt_->ctx();
     JSValue fn = JS_GetPropertyStr(ctx, jsOptions_, "onResize");
@@ -1719,6 +1718,9 @@ void PageState::DispatchQuickJSResize(int width, int height) {
         return;
     }
 
+    // OnResize has already laid out the window. Only a JS handler can
+    // observe changes made since then (e.g. by the host resize callback).
+    EnsurePageLayout(this);
     JSValue args[2] = { JS_NewInt32(ctx, width), JS_NewInt32(ctx, height) };
     JSValue r = JS_Call(ctx, fn, jsState_, 2, args);
     JS_FreeValue(ctx, args[0]);

@@ -721,17 +721,18 @@ void Renderer::ReleaseRenderTarget() {
     ReleaseSharedDeviceRef();
 }
 
-void Renderer::Resize(UINT width, UINT height) {
+bool Renderer::Resize(UINT width, UINT height) {
     DebugAssertTargetThread("Resize");
     if (ctx_ && ulwBuffer_) {
         brushCache_.clear();
         if (!CreateUlwBitmaps(width, height, GetDpiForWindow(hwnd_))) {
             TraceEvent("core_renderer", "ulw_resize_failed",
                        {TraceU64("w_px", width), TraceU64("h_px", height)});
+            return false;
         }
-        return;
+        return true;
     }
-    if (!ctx_ || !swapChain_) return;
+    if (!ctx_ || !swapChain_) return false;
     TraceScope resizeScope("core_renderer", "renderer_resize_duration");
     TraceEvent("core_renderer", "renderer_resize_begin",
                {TraceU64("w_px", width), TraceU64("h_px", height)});
@@ -751,7 +752,7 @@ void Renderer::Resize(UINT width, UINT height) {
     if (FAILED(hr)) {
         TraceEvent("core_renderer", "resize_buffers_failed",
                    {TraceI64("hr", static_cast<int64_t>(hr))});
-        return;
+        return false;
     }
 
     ComPtr<IDXGISurface> surface;
@@ -763,7 +764,7 @@ void Renderer::Resize(UINT width, UINT height) {
     if (FAILED(hr)) {
         TraceEvent("core_renderer", "resize_get_buffer_failed",
                    {TraceI64("hr", static_cast<int64_t>(hr))});
-        return;
+        return false;
     }
 
     UINT dpi = GetDpiForWindow(hwnd_);
@@ -781,7 +782,7 @@ void Renderer::Resize(UINT width, UINT height) {
     if (FAILED(hr)) {
         TraceEvent("core_renderer", "resize_create_target_bitmap_failed",
                    {TraceI64("hr", static_cast<int64_t>(hr))});
-        return;
+        return false;
     }
 
     {
@@ -789,6 +790,7 @@ void Renderer::Resize(UINT width, UINT height) {
         ctx_->SetTarget(targetBitmap_.Get());
         ctx_->SetDpi((float)dpi, (float)dpi);
     }
+    return true;
 }
 
 void Renderer::BeginDraw() {

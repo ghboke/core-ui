@@ -90,6 +90,10 @@ private:
     std::unique_ptr<Renderer> renderer_;
     bool rendererReady_ = false;
     bool targetReady_ = false;
+    // Allocated surface and visible content can differ during live resize.
+    int contentWidthPx_ = 0;
+    int contentHeightPx_ = 0;
+    float targetScale_ = 0;
     int widthPx_ = 0;
     int heightPx_ = 0;
 };

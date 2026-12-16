@@ -840,6 +840,9 @@ void UiWindowImpl::SubmitFrameJob(const FrameRequest& frame, DisplayList display
     job.priority = static_cast<int>(frame.policy);
     job.render_thread_present = renderThreadPresentActive_;
     job.defer_present = deferNextFramePresent_ && FrameRequiresPresentBarrier(frame);
+    job.live_resize = isMoving_ && isResizing_ && !maximized_ &&
+                      frame.policy < PresentPolicy::Final &&
+                      !FrameRequiresPresentBarrier(frame);
     job.display_list = std::move(displayList);
     TraceEvent("core_window", "frame_job_submitted",
                {TraceU64("frame_generation", frame.generation),
@@ -1805,10 +1808,13 @@ LRESULT UiWindowImpl::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         const UINT sizeH = HIWORD(lParam);
         UpdateClientSizeCache(sizeW, sizeH);
         OnResize(sizeW, sizeH);
-        maximized_ = (wParam == SIZE_MAXIMIZED);
-        // 更新最大化按钮图标：最大化 → 还原图标，非最大化 → 最大化图标
-        UpdateMaxButtonIcon(root_.get(), maximized_);
-        {
+        const bool newMaximized = wParam == SIZE_MAXIMIZED;
+        // The caption glyph and DWM insets do not depend on the live size.
+        // Keep the normal refresh on programmatic resize and state changes.
+        const bool updateFrame = !isMoving_ || !isResizing_ || newMaximized != maximized_;
+        maximized_ = newMaximized;
+        if (updateFrame) {
+            UpdateMaxButtonIcon(root_.get(), maximized_);
             TraceScope frameScope("core_window", "update_dwm_frame_margins_duration");
             UpdateDwmFrameMargins();
         }

@@ -1,4 +1,5 @@
 #include "render_window.h"
+#include "live_resize.h"
 
 #include "render_thread.h"
 #include "renderer.h"
@@ -109,12 +110,30 @@ RenderFrameResult RenderWindow::RenderFrame(const FrameJob& job) {
     }
     const bool visible = IsWindowVisible(hwnd_) && !IsIconic(hwnd_);
     const bool presentNow = visible && !job.defer_present;
-    const bool sizeChanged = widthPx_ != job.width_px || heightPx_ != job.height_px;
-    if (sizeChanged) {
-        renderer_->Resize(static_cast<UINT>(job.width_px), static_cast<UINT>(job.height_px));
-        widthPx_ = job.width_px;
-        heightPx_ = job.height_px;
+    const SurfaceExtent client{job.width_px, job.height_px};
+    SurfaceExtent target = client;
+    // DXGI_SCALING_NONE anchors the frame at top left for LTR windows.
+    // Copy, layered, mirrored and final frames always use the exact size.
+    if (job.live_resize && visible && surfaceKind_ == RenderSurfaceKind::HwndSwapChain &&
+        targetScale_ == job.dpi_scale && !(GetWindowLongPtrW(hwnd_, GWL_EXSTYLE) & WS_EX_LAYOUTRTL)) {
+        target = LiveResizeExtent({widthPx_, heightPx_}, client);
     }
+    if (widthPx_ != target.width || heightPx_ != target.height || targetScale_ != job.dpi_scale) {
+        if (!renderer_->Resize(target.width, target.height)) {
+            // A driver may reject the reserve even though the client fits.
+            if ((target.width == client.width && target.height == client.height) ||
+                !renderer_->Resize(client.width, client.height)) {
+                ReleaseResources();
+                return RenderFrameResult::DeviceFailure;
+            }
+            target = client;
+        }
+        widthPx_ = target.width;
+        heightPx_ = target.height;
+        targetScale_ = job.dpi_scale;
+    }
+    contentWidthPx_ = job.width_px;
+    contentHeightPx_ = job.height_px;
 
     renderer_->skipPresent = !presentNow;
     renderer_->skipVSync = visible &&
@@ -184,8 +203,8 @@ int RenderWindow::ScreenshotRegion(D2D1_RECT_F region, const std::wstring& outPa
 
     auto* ctx = renderer_->RT();
     auto pixelSize = ctx->GetPixelSize();
-    int fullW = static_cast<int>(pixelSize.width);
-    int fullH = static_cast<int>(pixelSize.height);
+    int fullW = (std::min)(static_cast<int>(pixelSize.width), contentWidthPx_);
+    int fullH = (std::min)(static_cast<int>(pixelSize.height), contentHeightPx_);
     if (fullW <= 0 || fullH <= 0) return -2;
 
     int px0 = 0;
@@ -268,6 +287,8 @@ void RenderWindow::ReleaseResources() {
     }
     rendererReady_ = false;
     targetReady_ = false;
+    contentWidthPx_ = contentHeightPx_ = 0;
+    targetScale_ = 0;
     widthPx_ = 0;
     heightPx_ = 0;
     renderer_.reset();

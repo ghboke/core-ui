@@ -31,6 +31,7 @@ struct FrameJob {
     int priority = 0;
     bool render_thread_present = false;
     bool defer_present = false;
+    bool live_resize = false;
     DisplayList display_list;
 
     FrameJob() = default;
