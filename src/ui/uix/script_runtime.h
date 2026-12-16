@@ -147,6 +147,7 @@ public:
     // Stop an effect from re-running. Pending re-runs already in flight
     // for this id may still complete (no preemption).
     void DisposeEffect(uint64_t id);
+    void RefreshEffect(uint64_t id);
 
     // Run `fn` with dependency tracking suspended (build 304). For calling out
     // to host code from inside an effect — reads the host makes through the
@@ -196,6 +197,10 @@ private:
     JSRuntime*  rt_;
     JSContext*  ctx_;
     std::string lastError_;
+    // Loop values and indices are call arguments, never captured in the
+    // generated global functions. Store only compiled template source.
+    JSValue LoopFunction(const std::string& src, const std::string& filename);
+    std::unordered_map<std::string, JSValue> loopFunctions_;
     void*       userData_ = nullptr;
 
     // (target_ptr, key) → set<effect_id> that read this property.
@@ -213,6 +218,11 @@ private:
     };
     std::unordered_map<DepKey, std::set<uint64_t>, DepKeyHash> depMap_;
 
+    // Only effects with tracked reads need a reverse index. Unordered
+    // map node addresses survive rehash. A key is removed only after
+    // the last reader has released its reference in ClearReads.
+    std::unordered_map<uint64_t, std::vector<const DepKey*>> reads_;
+    void ClearReads(uint64_t id);
     // Effect storage + the currently-tracking effect (0 = none).
     std::unordered_map<uint64_t, Effect> effects_;
     uint64_t                              activeEffectId_ = 0;
