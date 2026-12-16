@@ -465,6 +465,7 @@ void CompileElement(CompilerCtx& ctx,
             for (const auto& a : mNode.attrs) {
                 if (a.kind == ui::uix::AttrKind::Static) {
                     if (a.name == "id") cm->id = a.rawValue;
+                    else if (a.name == "defer-items") cm->deferItems = a.rawValue == "true";
                     else if (a.name == "trigger") cm->triggerSelector = a.rawValue;
                     else if (a.name == "event")   cm->triggerEvent    = a.rawValue;
                     else if (a.name == "row-class" || a.name == "rowClass") cm->rowClass = a.rawValue;

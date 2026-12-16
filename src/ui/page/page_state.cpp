@@ -1035,8 +1035,8 @@ void PageState::WireSubtreeMenus(const std::vector<CompiledMenu>& subMenus,
      * 注册 beforeShowHook -> PopulateMenu. 每次 Show 入口走 hook, Clear + 重
      * eval bound exprs + 重 add items. submenus 也建 shell, 递归注册 hook.
      * compiledToMenu_ 映射 PopulateMenuItem 找 submenu ContextMenu* 用. */
-    std::function<std::shared_ptr<ContextMenu>(const CompiledMenu&)> buildOne;
-    buildOne = [&](const CompiledMenu& cm) -> std::shared_ptr<ContextMenu> {
+    std::function<std::shared_ptr<ContextMenu>(const CompiledMenu&, bool)> buildOne;
+    buildOne = [&](const CompiledMenu& cm, bool deferItems) -> std::shared_ptr<ContextMenu> {
         auto menu = std::make_shared<ContextMenu>();
         ApplyStaticMenuLook(*menu, cm);
         compiledToMenu_[&cm] = menu.get();
@@ -1051,7 +1051,7 @@ void PageState::WireSubtreeMenus(const std::vector<CompiledMenu>& subMenus,
             for (const auto& mi : items) {
                 if (!mi.vForArrayExpr.empty()) continue;
                 if (mi.group) prebuild(mi.groupItems);
-                else if (mi.submenu) outMenus.push_back(buildOne(*mi.submenu));
+                else if (mi.submenu) outMenus.push_back(buildOne(*mi.submenu, deferItems));
             }
         };
         prebuild(cm.items);
@@ -1070,12 +1070,14 @@ void PageState::WireSubtreeMenus(const std::vector<CompiledMenu>& subMenus,
         });
         /* 初始 populate 一次, 让没经过 Show 路径的直接调用 (Bounds/MenuWidth)
          * 也能拿到合理数据. 之后每次 Show 都会重 populate, 这里只是兜底. */
-        PopulateMenu(rawMenu, cm, {});
+        // Show and ShowPopup run the owner-thread hook before measuring.
+        // Keep eager population for consumers that query geometry directly.
+        if (!deferItems) PopulateMenu(rawMenu, cm, {});
         return menu;
     };
 
     for (const auto& cm : subMenus) {
-        auto menu = buildOne(cm);
+        auto menu = buildOne(cm, cm.deferItems);
         outMenus.push_back(menu);
         if (!cm.id.empty()) menuById_[cm.id] = menu.get();
 
